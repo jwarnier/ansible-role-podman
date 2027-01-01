@@ -9,7 +9,7 @@
   become: true
   become_user: root
   ansible.builtin.package:
-    name: "{{ __podman_packages }}"
+    name: "{{ __podman_packages + podman_extra_packages }}"
     state: present
 
 - name: PODMAN | Configure system containers

@@ -7,6 +7,13 @@ argument_specs:
     short_description: Install Podman and manage engine, storage, registry and rootless
       account configuration.
     options:
+      podman_extra_packages:
+        type: list
+        default: []
+        description:
+          - Additional distribution packages to install with Podman.
+          - Removing a package from the list leaves it installed.
+        elements: str
       podman_configure:
         type: bool
         default: false

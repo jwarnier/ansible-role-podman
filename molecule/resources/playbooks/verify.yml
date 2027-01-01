@@ -29,6 +29,22 @@
           - not (__podman_root_info.stdout | from_json).registries['images.example.invalid/library'].Insecure
         quiet: true
 
+    - name: PODMAN | Run the Docker command of the additional package
+      become: true
+      become_user: root
+      ansible.builtin.command:
+        argv:
+          - docker
+          - --version
+      changed_when: false
+      register: __podman_docker_version
+
+    - name: PODMAN | Verify the additional package provides the Docker command
+      ansible.builtin.assert:
+        that:
+          - __podman_docker_version.stdout is search('podman')
+        quiet: true
+
     - name: PODMAN | Run an image through its configured alias and registry redirection
       become: true
       become_user: root

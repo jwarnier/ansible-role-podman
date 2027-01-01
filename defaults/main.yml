@@ -2,6 +2,11 @@
 # role: podman
 # file: defaults/main.yml
 
+# Additional distribution packages to install with Podman.
+podman_extra_packages: []
+# podman_extra_packages:
+#   - podman-docker
+
 # Manage system and selected rootless user configuration files.
 # Choices: true, false.
 podman_configure: false

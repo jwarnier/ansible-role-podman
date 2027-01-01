@@ -29,6 +29,8 @@ provisioner:
   inventory:
     group_vars:
       all:
+        podman_extra_packages:
+          - "podman-docker"
         podman_configure: true
         podman_conf_cgroup_manager: "cgroupfs"
         podman_storage_driver: "vfs"

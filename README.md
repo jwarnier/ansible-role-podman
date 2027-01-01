@@ -21,6 +21,7 @@ state.
 ### Managed
 
 - Distribution Podman packages and rootless UID mapping tools.
+- Additional distribution packages listed in podman_extra_packages.
 - System engine, storage and registry configuration when podman_configure is
   true.
 - Explicit subordinate ID assignments and engine configuration for existing
@@ -53,6 +54,19 @@ collections:
 ```
 
 ## Role Variables
+
+### `podman_extra_packages`
+
+Type: `list`. Required: `false`.
+
+Additional distribution packages to install with Podman. Removing a package from
+the list leaves it installed.
+
+Default:
+
+```yaml
+podman_extra_packages: []
+```
 
 ### `podman_configure`
 
@@ -312,6 +326,9 @@ restart container workloads.
 
 ## Operational Notes
 
+- podman_extra_packages only installs packages. Removing a package from the list
+  leaves previously installed packages in place. Package names and availability
+  are distribution-specific.
 - podman_configure defaults to false and gates both system and rootless
   configuration files. Explicit mappings are controlled independently by
   podman_manual_mapping.
