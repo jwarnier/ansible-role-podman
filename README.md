@@ -26,6 +26,8 @@ state.
   true.
 - Explicit subordinate ID assignments and engine configuration for existing
   accounts, including service accounts below UID 1000.
+- Podman API sockets of the non-root accounts listed in podman_user_socket, and
+  lingering where a socket is enabled.
 
 ### Not Managed
 
@@ -39,6 +41,8 @@ state.
   longer used.
 - Selected accounts must exist. Subordinate ID ranges must not overlap
   allocations belonging to other accounts.
+- podman_user_socket requires a host booted with systemd and a podman.socket user
+  unit from the distribution packages. Accounts with UID 0 are rejected.
 - Btrfs, ZFS and AUFS require a compatible backing filesystem and kernel
   support. Custom storage paths on SELinux hosts need appropriate container
   storage labels.
@@ -297,6 +301,25 @@ Default:
 podman_manual_mapping: true
 ```
 
+### `podman_user_socket`
+
+Type: `dict`. Required: `false`.
+
+Existing non-root account names mapped to the boolean state of their Podman API
+socket. The accounts need not be listed in podman_users.
+
+| Value | API socket | Lingering |
+| ----- | ---------- | --------- |
+| `true` | Enable and start | Enable |
+| `false` | Disable and stop | Preserve |
+| Account omitted | Preserve | Preserve |
+
+Default:
+
+```yaml
+podman_user_socket: {}
+```
+
 ## Managed Files
 
 - `/etc/containers/containers.conf`
@@ -312,10 +335,17 @@ podman_manual_mapping: true
 Tasks support Ansible check mode. A fresh host still needs packages installed
 before Podman functionality can be exercised.
 
+API socket changes are evaluated where the user manager is running and the
+socket unit is installed. Otherwise check mode reports the pending lingering and
+user manager changes and defers the socket itself to the actual run.
+
 ## Service Behavior
 
 Podman is daemonless and reads configuration on invocation. The role does not
 restart container workloads.
+
+Enabling an API socket also starts the systemd user manager of the account when
+it is inactive. Disabling a socket never starts or stops a user manager.
 
 ## Security Notes
 
@@ -323,6 +353,14 @@ restart container workloads.
   marked insecure.
 - Unrelated subordinate ID entries are preserved; no root or lxd range is added
   implicitly.
+
+- Access to the Podman API grants full control over the Podman environment of the
+  account, including arbitrary code execution with the privileges of that user.
+  See the [Podman system service documentation](https://docs.podman.io/en/latest/markdown/podman-system-service.1.html).
+- Enable API sockets only for accounts that explicitly require them. Native
+  rootless Quadlets do not need the API socket.
+- Exposing the API socket to a container may compromise the isolation of all
+  other workloads running under the same account.
 
 ## Operational Notes
 
@@ -334,6 +372,14 @@ restart container workloads.
   podman_manual_mapping.
 - podman_users defaults to an empty mapping. Disabling mapping management or
   removing an account from that mapping leaves existing assignments intact.
+- podman_user_socket is independent of podman_users, podman_configure and
+  podman_manual_mapping. Omitting an account preserves its existing socket and
+  lingering configuration; set it to false to disable the socket.
+- Enabling lingering affects the entire systemd user manager of the account: it
+  runs from boot and may also start other enabled user services. Disabling a
+  socket preserves lingering and unrelated user services.
+- A socket enabled for all users with systemctl --global cannot be disabled per
+  account; the role reports an error in this case.
 - podman_registries accepts native registries.conf keys, including mirror and
   mirror-by-digest-only. A custom location overrides the legacy insecure/blocked
   lists for that location.
@@ -393,6 +439,38 @@ restart container workloads.
         app: images.example.org/team/app
       podman_users:
         containers: "200000:65536"
+```
+
+### Docker Compose with a rootless account
+
+Package names and availability are distribution-specific; adapt
+podman_extra_packages to the target distribution.
+
+```yaml
+---
+- name: Configure Podman for Docker Compose
+  hosts: containers
+  gather_facts: true
+  roles:
+    - role: jomrr.podman
+      podman_extra_packages:
+        - podman-docker
+        - docker-compose
+      podman_users:
+        compose: "331072:65536"
+        forgejo: "200000:65536"
+        vaultwarden: "265536:65536"
+      podman_user_socket:
+        compose: true
+        forgejo: false
+```
+
+The socket is enabled for compose, disabled for forgejo and left untouched for
+vaultwarden. Direct Docker API clients select the rootless endpoint in a session
+of the account:
+
+```bash
+export DOCKER_HOST="unix://${XDG_RUNTIME_DIR}/podman/podman.sock"
 ```
 
 ## References

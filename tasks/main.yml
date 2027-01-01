@@ -2,6 +2,13 @@
 # role: podman
 # file: tasks/main.yml
 
+- name: PODMAN | Validate API socket states
+  ansible.builtin.assert:
+    that:
+      - podman_user_socket.values() | reject('boolean') | length == 0
+    quiet: true
+    fail_msg: "podman_user_socket must map account names to true or false."
+
 - name: PODMAN | Load platform packages
   ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
 
@@ -22,3 +29,7 @@
   loop_control:
     loop_var: __podman_user
     label: "{{ __podman_user.key }}"
+
+- name: PODMAN | Manage rootless API sockets
+  ansible.builtin.include_tasks: sockets.yml
+  when: podman_user_socket | length > 0

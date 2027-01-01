@@ -5,6 +5,8 @@
 - name: PODMAN | Exercise changes on existing configuration
   hosts: all
   gather_facts: true
+  vars:
+    podman_user_socket: {}
   pre_tasks:
     - name: PODMAN | Resolve service account home for the storage test
       ansible.builtin.getent:
@@ -50,3 +52,172 @@
           - (__podman_changed_info.stdout | from_json).host.idMappings.uidmap[1].host_id == 11000
           - (__podman_changed_info.stdout | from_json).host.idMappings.gidmap[1].host_id == 11000
         quiet: true
+
+- name: PODMAN | Exercise API socket states
+  hosts: all
+  gather_facts: true
+  vars:
+    podman_configure: false
+    podman_manual_mapping: false
+    podman_users: {}
+    # The inventory value needs a getent fact that the role replaces per account.
+    podman_storage_rootless_path: $HOME/.local/share/containers/storage
+    __podman_role: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    __podman_on: ['ActiveState=active', 'UnitFileState=enabled']
+    __podman_off: ['ActiveState=inactive', 'UnitFileState=disabled']
+    __podman_uids:
+      podman_service: 901
+      podman_lingering: 902
+      podman_closed: 903
+      podman_foreign: 904
+  tasks:
+    - name: PODMAN | Enable lingering outside the role
+      become: true
+      become_user: root
+      ansible.builtin.command:
+        argv:
+          - loginctl
+          - enable-linger
+          - "{{ __podman_account }}"
+        creates: "/var/lib/systemd/linger/{{ __podman_account }}"
+      loop:
+        - podman_closed
+        - podman_foreign
+      loop_control:
+        loop_var: __podman_account
+
+    - name: PODMAN | Start user managers outside the role
+      become: true
+      become_user: root
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - start
+          - user@903.service
+          - user@904.service
+      changed_when: true
+
+    - name: PODMAN | Enable API sockets outside the role
+      become: true
+      become_user: "{{ __podman_account }}"
+      ansible.builtin.systemd_service:
+        name: podman.socket
+        scope: user
+        enabled: true
+        state: started
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ __podman_uids[__podman_account] }}"
+      loop:
+        - podman_closed
+        - podman_foreign
+      loop_control:
+        loop_var: __podman_account
+
+    - name: PODMAN | Restart the user manager of an activated account
+      become: true
+      become_user: root
+      ansible.builtin.systemd_service:
+        name: user@901.service
+        state: restarted
+
+    - name: PODMAN | Read the socket state after the restart
+      ansible.builtin.include_tasks: ../tasks/socket_state.yml
+
+    - name: PODMAN | Verify the socket survives user manager restarts
+      ansible.builtin.assert:
+        that:
+          - __podman_states.podman_service == __podman_on
+        quiet: true
+
+    - name: PODMAN | Predict the deactivation of an activated socket
+      ansible.builtin.include_role:
+        name: "{{ __podman_role }}"
+        apply:
+          check_mode: true
+      vars:
+        podman_user_socket:
+          podman_service: false
+
+    - name: PODMAN | Read the socket state after check mode
+      ansible.builtin.include_tasks: ../tasks/socket_state.yml
+
+    - name: PODMAN | Verify check mode preserves the socket
+      ansible.builtin.assert:
+        that:
+          - __podman_states.podman_service == __podman_on
+        quiet: true
+
+    - name: PODMAN | Deactivate one of several sockets
+      ansible.builtin.include_role:
+        name: "{{ __podman_role }}"
+      vars:
+        podman_user_socket:
+          podman_service: false
+          podman_lingering: true
+
+    - name: PODMAN | Read the socket states after deactivation
+      ansible.builtin.include_tasks: ../tasks/socket_state.yml
+
+    - name: PODMAN | Read lingering after deactivation
+      ansible.builtin.stat:
+        path: /var/lib/systemd/linger/podman_service
+      register: __podman_linger
+
+    - name: PODMAN | Verify deactivation is selective and preserves lingering
+      ansible.builtin.assert:
+        that:
+          - __podman_states.podman_service == __podman_off
+          - __podman_states.podman_lingering == __podman_on
+          - __podman_states.podman_closed == __podman_on
+          - __podman_states.podman_foreign == __podman_on
+          - __podman_linger.stat.exists
+        quiet: true
+
+    - name: PODMAN | Attempt invalid API socket configurations
+      ansible.builtin.include_tasks: ../tasks/socket_rejected.yml
+      loop:
+        - socket:
+            root: true
+          message: has UID 0
+        - socket:
+            podman_service: enabled
+          message: to true or false
+      loop_control:
+        loop_var: __podman_invalid
+        label: "{{ __podman_invalid.message }}"
+
+    # The next converge recovers 901 and 902, and disables the socket of 903 offline.
+    - name: PODMAN | Stop user managers and preserve lingering
+      become: true
+      become_user: root
+      ansible.builtin.systemd_service:
+        name: "user@{{ __podman_uid }}.service"
+        state: stopped
+      loop:
+        - 901
+        - 902
+        - 903
+      loop_control:
+        loop_var: __podman_uid
+
+    - name: PODMAN | Predict the recovery of an inactive user manager
+      ansible.builtin.include_role:
+        name: "{{ __podman_role }}"
+        apply:
+          check_mode: true
+      vars:
+        podman_user_socket:
+          podman_lingering: true
+          podman_closed: false
+
+    - name: PODMAN | Read the user manager state after check mode
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - --property=ActiveState
+          - --value
+          - user@902.service
+      changed_when: false
+      failed_when: __podman_stopped_manager.stdout != 'inactive'
+      register: __podman_stopped_manager

@@ -112,3 +112,11 @@ podman_users: {}
 # Manage the explicitly listed subordinate UID and GID assignments.
 # Choices: true, false.
 podman_manual_mapping: true
+
+# Rootless API socket state per existing non-root account, independent of
+# podman_users. true enables lingering and the socket, false disables the socket
+# and preserves lingering; omitted accounts are left untouched.
+podman_user_socket: {}
+# podman_user_socket:
+#   compose: true
+#   forgejo: false

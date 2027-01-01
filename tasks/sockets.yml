@@ -1,0 +1,55 @@
+---
+# role: podman
+# file: tasks/sockets.yml
+
+- name: PODMAN | Look for a running systemd
+  ansible.builtin.stat:
+    path: /run/systemd/system
+  register: __podman_systemd
+
+- name: PODMAN | Require systemd for API socket management
+  ansible.builtin.assert:
+    that:
+      - __podman_systemd.stat.exists
+    quiet: true
+    fail_msg: "podman_user_socket requires a host booted with systemd."
+
+- name: PODMAN | Read the host-wide API socket unit state
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - --global
+      - is-enabled
+      - podman.socket
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: __podman_socket_unit
+
+- name: PODMAN | Require the API socket unit
+  ansible.builtin.assert:
+    that:
+      - __podman_socket_unit.stdout | trim not in ['', 'not-found']
+    quiet: true
+    fail_msg: >-
+      The installed Podman packages provide no podman.socket user unit:
+      {{ __podman_socket_unit.stderr | default(__podman_socket_unit.msg, true) }}
+  # In check mode, the package providing the unit may not be installed yet.
+  when: not ansible_check_mode
+
+- name: PODMAN | Reject per-user deactivation of a globally enabled socket
+  ansible.builtin.assert:
+    that:
+      - __podman_socket_unit.stdout | trim is not match('enabled')
+    quiet: true
+    fail_msg: >-
+      podman.socket is enabled for all users, so it cannot be disabled per user.
+      Run "systemctl --global disable podman.socket" first.
+  when: podman_user_socket.values() | reject | length > 0
+
+- name: PODMAN | Manage selected account API sockets
+  ansible.builtin.include_tasks: socket.yml
+  loop: "{{ podman_user_socket | dict2items }}"
+  loop_control:
+    loop_var: __podman_socket
+    label: "{{ __podman_socket.key }}"

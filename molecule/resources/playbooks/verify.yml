@@ -5,6 +5,13 @@
 - name: PODMAN | Verify
   hosts: all
   gather_facts: false
+  vars:
+    __podman_on: ['ActiveState=active', 'UnitFileState=enabled']
+    # podman_closed is checked separately because it has no running user manager.
+    __podman_uids:
+      podman_service: 901
+      podman_lingering: 902
+      podman_foreign: 904
   tasks:
     - name: PODMAN | Read rootful engine state
       become: true
@@ -88,6 +95,67 @@
           - (__podman_user_info.stdout | from_json).store.graphDriverName == 'vfs'
           - (__podman_user_info.stdout | from_json).store.graphRoot == '/var/lib/podman_service/podman-molecule-storage'
         quiet: true
+
+    - name: PODMAN | Read API socket states
+      ansible.builtin.include_tasks: ../tasks/socket_state.yml
+
+    - name: PODMAN | Verify activated, recovered and unmanaged sockets
+      ansible.builtin.assert:
+        that:
+          - __podman_states.podman_service == __podman_on
+          - __podman_states.podman_lingering == __podman_on
+          - __podman_states.podman_foreign == __podman_on
+        quiet: true
+
+    # The configured rootless storage path only suits podman_service.
+    - name: PODMAN | Query the rootless API socket
+      become: true
+      become_user: podman_service
+      ansible.builtin.uri:
+        url: http://localhost/_ping
+        unix_socket: /run/user/901/podman/podman.sock
+        return_content: true
+      register: __podman_ping
+      failed_when: __podman_ping.content | default('') != 'OK'
+
+    - name: PODMAN | Read the persistent state of the disabled socket
+      become: true
+      become_user: podman_closed
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --user
+          - is-enabled
+          - podman.socket
+      environment:
+        SYSTEMD_OFFLINE: '1'
+      changed_when: false
+      failed_when: __podman_closed_socket.stdout != 'disabled'
+      register: __podman_closed_socket
+
+    - name: PODMAN | Read the user manager state of the disabled socket
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - --property=ActiveState
+          - --value
+          - user@903.service
+      changed_when: false
+      failed_when: __podman_closed_manager.stdout != 'inactive'
+      register: __podman_closed_manager
+
+    - name: PODMAN | Verify lingering of activated and disabled accounts
+      ansible.builtin.stat:
+        path: "/var/lib/systemd/linger/{{ __podman_account }}"
+      register: __podman_linger_file
+      failed_when: not __podman_linger_file.stat.exists
+      loop:
+        - podman_service
+        - podman_lingering
+        - podman_closed
+      loop_control:
+        loop_var: __podman_account
 
     - name: PODMAN | Read shared subordinate assignment files
       ansible.builtin.slurp:

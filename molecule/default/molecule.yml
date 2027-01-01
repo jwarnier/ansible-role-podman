@@ -41,6 +41,10 @@ provisioner:
             ignore_chown_errors: "false"
         podman_users:
           podman_service: "11000:4096"
+        podman_user_socket:
+          podman_service: true
+          podman_lingering: true
+          podman_closed: false
         podman_search_registries: []
         podman_insecure_registries: []
         podman_blocked_registries:
@@ -61,6 +65,7 @@ scenario:
     - "syntax"
     - "create"
     - "prepare"
+    - "check"
     - "converge"
     - "check"
     - "idempotence"

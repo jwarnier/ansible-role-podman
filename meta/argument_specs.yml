@@ -185,3 +185,12 @@ argument_specs:
         default: true
         description:
           - Manage the explicitly listed subordinate UID and GID assignments.
+      podman_user_socket:
+        type: dict
+        default: {}
+        description:
+          - Existing non-root account names mapped to the boolean state of their Podman
+            API socket, independent of podman_users.
+          - V(true) enables lingering, then enables and starts the socket.
+          - V(false) disables and stops the socket and preserves lingering.
+          - Omitted accounts are left untouched.

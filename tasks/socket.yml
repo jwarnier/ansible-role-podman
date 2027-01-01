@@ -1,0 +1,117 @@
+---
+# role: podman
+# file: tasks/socket.yml
+
+- name: PODMAN | Resolve API socket account
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ __podman_socket.key }}"
+
+- name: PODMAN | Manage the API socket of a non-root account
+  vars:
+    __podman_uid: "{{ ansible_facts.getent_passwd[__podman_socket.key][1] }}"
+    __podman_home: "{{ ansible_facts.getent_passwd[__podman_socket.key][4] }}"
+    __podman_user_environment:
+      HOME: "{{ __podman_home }}"
+      XDG_RUNTIME_DIR: "/run/user/{{ __podman_uid }}"
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ __podman_uid }}/bus"
+    # A start that is only predicted in check mode leaves the manager inactive.
+    __podman_manager_expected: >-
+      {{ __podman_manager.stdout | trim in ['active', 'activating', 'reloading']
+      or (__podman_socket.value and __podman_manager_start is not changed) }}
+  block:
+    - name: PODMAN | Reject API socket management for UID 0
+      ansible.builtin.assert:
+        that:
+          - __podman_uid | int != 0
+        quiet: true
+        fail_msg: "podman_user_socket only manages rootless accounts; {{ __podman_socket.key }} has UID 0."
+
+    - name: PODMAN | Provide an accessible user manager
+      block:
+        - name: PODMAN | Keep account services running without a login session
+          become: true
+          become_user: root
+          ansible.builtin.command:
+            argv:
+              - loginctl
+              - enable-linger
+              - "{{ __podman_socket.key }}"
+            creates: "/var/lib/systemd/linger/{{ __podman_socket.key }}"
+          when: __podman_socket.value
+
+        - name: PODMAN | Start the user manager
+          become: true
+          become_user: root
+          ansible.builtin.systemd_service:
+            name: "user@{{ __podman_uid }}.service"
+            state: started
+          register: __podman_manager_start
+          when: __podman_socket.value
+
+        - name: PODMAN | Read the user manager state
+          ansible.builtin.command:
+            argv:
+              - systemctl
+              - show
+              - --property=ActiveState
+              - --value
+              - "user@{{ __podman_uid }}.service"
+          changed_when: false
+          check_mode: false
+          register: __podman_manager
+
+        - name: PODMAN | Wait for the user manager
+          become: true
+          become_user: "{{ __podman_socket.key }}"
+          ansible.builtin.command:
+            argv:
+              - systemctl
+              - --user
+              - show
+              - --property=Version
+          environment: "{{ __podman_user_environment }}"
+          changed_when: false
+          check_mode: false
+          register: __podman_manager_ready
+          until: __podman_manager_ready.rc == 0
+          retries: 15
+          delay: 2
+          when: __podman_manager_expected
+      rescue:
+        - name: PODMAN | Report the inaccessible user manager
+          ansible.builtin.fail:
+            msg: >-
+              The systemd user manager of {{ __podman_socket.key }}
+              (user@{{ __podman_uid }}.service) is not available:
+              {{ ansible_failed_result.stderr | default(ansible_failed_result.msg, true) }}
+
+    - name: PODMAN | Set the account API socket state
+      become: true
+      become_user: "{{ __podman_socket.key }}"
+      ansible.builtin.systemd_service:
+        name: podman.socket
+        scope: user
+        enabled: "{{ __podman_socket.value }}"
+        state: "{{ __podman_socket.value | ternary('started', 'stopped') }}"
+      environment: "{{ __podman_user_environment }}"
+      when:
+        - __podman_manager_expected
+        # Only missing in check mode, before the package is installed.
+        - __podman_socket_unit.stdout | trim not in ['', 'not-found']
+
+    # Starting the manager to disable a stopped socket would start other services.
+    - name: PODMAN | Disable the account API socket without a user manager
+      become: true
+      become_user: "{{ __podman_socket.key }}"
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --user
+          - disable
+          - podman.socket
+        removes: "{{ __podman_home }}/.config/systemd/user/sockets.target.wants/podman.socket"
+      environment: "{{ __podman_user_environment | combine({'SYSTEMD_OFFLINE': '1'}) }}"
+      when:
+        - not __podman_socket.value
+        - not __podman_manager_expected

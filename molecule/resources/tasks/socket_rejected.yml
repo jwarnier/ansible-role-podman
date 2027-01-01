@@ -1,0 +1,21 @@
+---
+# role: podman
+# file: molecule/resources/tasks/socket_rejected.yml
+
+- name: PODMAN | Expect the role to reject the configuration
+  block:
+    - name: PODMAN | Apply an invalid API socket configuration
+      ansible.builtin.include_role:
+        name: "{{ __podman_role }}"
+      vars:
+        podman_user_socket: "{{ __podman_invalid.socket }}"
+  rescue:
+    - name: PODMAN | Record the rejection
+      ansible.builtin.set_fact:
+        __podman_rejection: "{{ ansible_failed_result.msg }}"
+
+- name: PODMAN | Verify the reported reason
+  ansible.builtin.assert:
+    that:
+      - __podman_invalid.message in __podman_rejection | default('')
+    quiet: true

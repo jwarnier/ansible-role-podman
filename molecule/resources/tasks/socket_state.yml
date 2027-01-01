@@ -1,0 +1,29 @@
+---
+# role: podman
+# file: molecule/resources/tasks/socket_state.yml
+
+- name: PODMAN | Read persistent and runtime API socket states
+  become: true
+  become_user: "{{ __podman_account.key }}"
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - --user
+      - show
+      - podman.socket
+      - --property=UnitFileState
+      - --property=ActiveState
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ __podman_account.value }}"
+  changed_when: false
+  loop: "{{ __podman_uids | dict2items }}"
+  loop_control:
+    loop_var: __podman_account
+    label: "{{ __podman_account.key }}"
+  register: __podman_state_results
+
+- name: PODMAN | Collect API socket states by account
+  ansible.builtin.set_fact:
+    __podman_states: >-
+      {{ dict(__podman_state_results.results | map(attribute='__podman_account.key')
+      | zip(__podman_state_results.results | map(attribute='stdout_lines') | map('sort'))) }}

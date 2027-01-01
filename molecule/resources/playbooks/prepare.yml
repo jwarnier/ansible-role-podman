@@ -33,6 +33,36 @@
         home: /var/lib/podman_service
         create_home: true
 
+    - name: PODMAN | Create accounts for the API socket tests
+      become: true
+      become_user: root
+      ansible.builtin.user:
+        name: "{{ __podman_account.name }}"
+        uid: "{{ __podman_account.uid }}"
+        system: true
+        home: "/var/lib/{{ __podman_account.name }}"
+        create_home: true
+      loop:
+        - name: podman_lingering
+          uid: 902
+        - name: podman_closed
+          uid: 903
+        - name: podman_foreign
+          uid: 904
+      loop_control:
+        loop_var: __podman_account
+        label: "{{ __podman_account.name }}"
+
+    - name: PODMAN | Start a user manager before Podman is installed
+      become: true
+      become_user: root
+      ansible.builtin.command:
+        argv:
+          - loginctl
+          - enable-linger
+          - podman_lingering
+        creates: /var/lib/systemd/linger/podman_lingering
+
     - name: PODMAN | Prepare rootless runtime directory
       become: true
       become_user: root
